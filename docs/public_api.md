@@ -11,6 +11,8 @@ from opm_source_toolbox import SourceProjectionConfig, SensorMatrixSpec, Subject
 from opm_source_toolbox import RoiProjectionResult
 from opm_source_toolbox import export_manifest_to_rois, export_subject_sensor_matrices
 from opm_source_toolbox import load_subject_specs_from_manifest
+from opm_source_toolbox import load_subject_specs_from_bids  # BIDS-MEG input adapter
+from opm_source_toolbox import export_bids_derivatives, ensure_dataset_description, write_roi_timeseries
 from opm_source_toolbox import fetch_atlas, fetch_atlas_to_path, fetch_schaefer_annotations
 from opm_source_toolbox import import_annotation_pair
 from opm_source_toolbox import default_atlas_subjects_dir

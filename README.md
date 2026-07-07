@@ -18,19 +18,23 @@ The exported ROI timecourses can be written either as `.csv` tables with one col
 ROI and one row per timepoint, or as compressed binary `.npz` matrices for a more
 compact output format.
 
-This repository contains the standalone `opm-source-roi` package.
+This repository contains the standalone `opm-source-roi` package. It is
+[BIDS](https://bids.neuroimaging.io)-aware: it can read a BIDS-MEG dataset and write ROI
+time series back out as a BIDS-Derivatives dataset (see `docs/bids_workflow.md`).
 
-The toolbox currently exposes four reusable entrypoints:
+The toolbox currently exposes five reusable entrypoints:
 
 - `opm-source-fetch-atlas`
 - `opm-source-manifest-export`
+- `opm-source-bids-export`
 - `opm-source-alignment-qc`
 - `opm-source-surface-vector`
 
 Those cover:
 
 - atlas import into a reusable subjects directory
-- sensor-space data to ROI time-series export
+- sensor-space data to ROI time-series export (manifest / FIF directory)
+- BIDS-MEG dataset to BIDS-Derivatives ROI time series
 - sensor/head alignment QC rendering
 - ROI value rendering onto cortical surfaces
 
@@ -94,6 +98,21 @@ is written as `.csv`; add `--output-format npz` for a compressed binary output i
 If the FIF directory contains more than one data `.fif`, all of them will be exported.
 Use `--fif-glob` to narrow the input set when needed.
 
+## BIDS quickstart
+
+If your data are organised as a BIDS-MEG dataset (with FreeSurfer under
+`derivatives/freesurfer/sub-XX`), export ROI time series as BIDS derivatives:
+
+```bash
+uv run opm-source-fetch-atlas --atlas-name schaefer
+uv run opm-source-bids-export --bids-root /data/study_bids --deriv-name opm-source-roi
+```
+
+Outputs are written to `/data/study_bids/derivatives/opm-source-roi/` as
+`sub-XX_..._desc-<atlas>_timeseries.tsv` (+ JSON sidecars) with a derivative
+`dataset_description.json`. Filter recordings with `--subjects/--sessions/--tasks/--runs`.
+See `docs/bids_workflow.md` for the full input/output layout and coregistration options.
+
 ## Testing
 
 For core tests:
@@ -151,4 +170,9 @@ The public Python API is documented in `docs/public_api.md`.
 
 Additional command and API details live in the `docs/` directory.
 The end-to-end sample notebook lives in `docs/opm_to_surface_timeseries_tutorial.ipynb`.
+The BIDS workflow is documented in `docs/bids_workflow.md`.
 The release checklist for this package lives in `docs/release_checklist.md`.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

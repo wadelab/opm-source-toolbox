@@ -1,14 +1,15 @@
 [project]
 name = "opm-source-roi"
-version = "0.1.0"
-description = "Manifest-driven OPM/MEG source ROI export and surface rendering"
+version = "0.2.0"
+description = "BIDS-friendly OPM/MEG source-ROI export and surface rendering"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.9"
-keywords = ["meg", "opm", "mne", "source-imaging", "roi"]
+keywords = ["meg", "opm", "mne", "source-imaging", "roi", "bids"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
@@ -16,16 +17,15 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Information Analysis",
 ]
+# Core is headless: reading BIDS-MEG datasets and exporting ROI time series needs
+# no GUI/visualisation stack. Surface rendering and alignment QC live in extras.
 dependencies = [
     "numpy>=1.21",
     "pandas>=1.5",
     "scipy>=1.8",
     "mne>=1.0",
+    "mne-bids>=0.14",
     "nibabel>=5.3",
-    "scikit-learn>=1.6.1",
-    "pyvista>=0.46.5",
-    "pyvistaqt>=0.11.3",
-    "pyqt5>=5.15.11",
 ]
 
 [project.urls]
@@ -41,6 +41,8 @@ surface = [
 alignment-qc = [
     "pillow>=10.0",
     "pyvista>=0.46.5",
+    "pyvistaqt>=0.11.3",
+    "pyqt5>=5.15.11",
 ]
 dev = [
     "pytest>=7.0",
@@ -48,11 +50,14 @@ dev = [
     "nilearn>=0.12.1",
     "pillow>=10.0",
     "pyvista>=0.46.5",
+    "pyvistaqt>=0.11.3",
+    "pyqt5>=5.15.11",
 ]
 
 [project.scripts]
 opm-source-fetch-atlas = "opm_source_toolbox.cli.fetch_atlas:main"
 opm-source-manifest-export = "opm_source_toolbox.cli.export_sensor_data_to_source_rois:main"
+opm-source-bids-export = "opm_source_toolbox.cli.bids_export:main"
 opm-source-alignment-qc = "opm_source_toolbox.cli.render_alignment_qc:main"
 opm-source-surface-vector = "opm_source_toolbox.cli.render_roi_vector_on_surface:main"
 

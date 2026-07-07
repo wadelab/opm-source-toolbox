@@ -2,6 +2,16 @@
 
 from importlib import import_module
 
+try:  # Populate __version__ from installed package metadata, with a static fallback.
+	from importlib.metadata import PackageNotFoundError, version as _pkg_version
+
+	try:
+		__version__ = _pkg_version("opm-source-roi")
+	except PackageNotFoundError:  # pragma: no cover - only during un-installed use
+		__version__ = "0.2.0"
+except Exception:  # pragma: no cover
+	__version__ = "0.2.0"
+
 from .atlas_fetch import (
 	AtlasFetchResult,
 	fetch_atlas,
@@ -18,6 +28,12 @@ from .sensor_to_roi import (
 	export_manifest_to_rois,
 	export_subject_sensor_matrices,
 	load_subject_specs_from_manifest,
+)
+from .bids_io import BidsQuery, load_subject_specs_from_bids
+from .bids_derivatives import (
+	ensure_dataset_description,
+	export_bids_derivatives,
+	write_roi_timeseries,
 )
 from .workflow import (
 	build_bem,
@@ -37,10 +53,16 @@ from .workflow import (
 )
 
 __all__ = [
+	"__version__",
 	"AlignmentQcResult",
 	"AtlasFetchResult",
+	"BidsQuery",
 	"DEFAULT_ATLAS_PARC",
 	"build_bem",
+	"ensure_dataset_description",
+	"export_bids_derivatives",
+	"load_subject_specs_from_bids",
+	"write_roi_timeseries",
 	"DEFAULT_SAMPLE_FILES",
 	"DEFAULT_SAMPLE_FS_URL",
 	"DEFAULT_YORK_FS_SAMPLE_URL",

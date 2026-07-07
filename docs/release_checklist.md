@@ -20,10 +20,14 @@ while keeping experiment-specific analysis logic in downstream repositories.
 2. Preserve the existing console scripts:
    - `opm-source-fetch-atlas`
    - `opm-source-manifest-export`
+   - `opm-source-bids-export`
    - `opm-source-alignment-qc`
    - `opm-source-surface-vector`
 3. Keep the packaged Schaefer `.annot` assets in the wheel.
 4. Keep generated HTML documentation artifacts out of source control.
+5. Keep the core install headless (`numpy`, `pandas`, `scipy`, `mne`, `mne-bids`,
+   `nibabel`); GUI/visualisation deps stay in the `surface` / `alignment-qc` extras.
+6. Ship an MIT `LICENSE` and keep `CHANGELOG.md` current.
 
 ## What Stays Downstream
 

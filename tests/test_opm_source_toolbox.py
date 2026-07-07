@@ -869,6 +869,7 @@ def test_render_roi_value_map_to_surface_builds_outputs(
     )
 
     assert Path(result["montage_path"]).exists()
-    assert len(result["tile_paths"]) == 4
+    # Six surface views: {left, right} x {lateral, medial, dorsal} (see _VIEW_LAYOUT).
+    assert len(result["tile_paths"]) == 6
     assert all(Path(path).exists() for path in result["tile_paths"])
     assert result["atlas_subject"] == "fsaverage"
