@@ -8,9 +8,9 @@ try:  # Populate __version__ from installed package metadata, with a static fall
 	try:
 		__version__ = _pkg_version("opm-source-roi")
 	except PackageNotFoundError:  # pragma: no cover - only during un-installed use
-		__version__ = "0.2.0"
+		__version__ = "0.3.0"
 except Exception:  # pragma: no cover
-	__version__ = "0.2.0"
+	__version__ = "0.3.0"
 
 from .atlas_fetch import (
 	AtlasFetchResult,

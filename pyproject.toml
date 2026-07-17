@@ -1,6 +1,6 @@
 [project]
 name = "opm-source-roi"
-version = "0.2.0"
+version = "0.3.0"
 description = "BIDS-friendly OPM/MEG source-ROI export and surface rendering"
 readme = "README.md"
 license = { file = "LICENSE" }

@@ -26,6 +26,7 @@ from .core import (
     DEFAULT_ATLAS_PARC,
     build_empirical_covariance_from_data,
     build_identity_noise_covariance,
+    build_offtag_fft_noise_covariance,
     build_run_inverse_operator,
     ensure_dir,
     extract_condition_roi_timecourses,
@@ -92,6 +93,11 @@ class SourceProjectionConfig:
     estimate_covariance: bool = False
     covariance_scope: str = "per_item"
     covariance_fallback: str = "identity"
+    noise_cov_kind: Optional[str] = None
+    offtag_fmin: float = 15.0
+    offtag_fmax: float = 35.0
+    offtag_exclude_fmin: float = 22.0
+    offtag_exclude_fmax: float = 27.0
     snr: float = 3.0
     loose: float = 0.2
     depth: float = 0.8
@@ -113,6 +119,12 @@ class SourceProjectionConfig:
             raise ValueError(f"Unsupported covariance scope: {self.covariance_scope}")
         if self.covariance_fallback not in {"identity", "adhoc"}:
             raise ValueError(f"Unsupported covariance fallback: {self.covariance_fallback}")
+        if self.noise_cov_kind not in {None, "offtag"}:
+            raise ValueError(f"Unsupported noise covariance kind: {self.noise_cov_kind}")
+        # The off-tag covariance is a data-driven noise prior for the minimum-norm
+        # (dSPM/sLORETA) path; the beamformer path resolves its own covariances.
+        if self.noise_cov_kind == "offtag" and self.inverse_kind != "mne":
+            raise ValueError("noise_cov_kind='offtag' is only supported for inverse_kind='mne'")
         # The generic LCMV path depends on an empirical covariance rather than a
         # synthetic fallback, so reject that combination here.
         if self.inverse_kind == "lcmv" and not self.estimate_covariance:
@@ -874,16 +886,81 @@ def _build_shared_empirical_covariance(loaded_items: Sequence[_LoadedSensorItem]
     )
 
 
+def _build_shared_offtag_covariance(
+    loaded_items: Sequence[_LoadedSensorItem],
+    config: SourceProjectionConfig,
+) -> mne.Covariance:
+    """Estimate one off-tag FFT noise covariance across all items for a subject.
+
+    Each item is treated as one coherent average; their off-tag rFFT coefficients are
+    pooled into a single subject-level noise covariance (see
+    :func:`opm_source_toolbox.core.build_offtag_fft_noise_covariance`).
+    """
+    if not loaded_items:
+        raise ValueError("Cannot compute an off-tag covariance without any loaded items")
+
+    # Pooling rFFT coefficients only makes sense when every item shares the same channel
+    # ordering, sampling rate, and length, so the bins line up across items.
+    ref_names = loaded_items[0].ch_names
+    mismatched = [
+        item.spec.name for item in loaded_items[1:] if list(item.ch_names) != list(ref_names)
+    ]
+    if mismatched:
+        raise ValueError(
+            "Off-tag covariance requires identical channel ordering across items. "
+            f"Mismatched items: {', '.join(mismatched)}"
+        )
+
+    sfreqs = {round(float(item.sfreq_hz), 6) for item in loaded_items if item.sfreq_hz}
+    if not sfreqs:
+        raise ValueError("Off-tag covariance requires an sfreq on the sensor items")
+    if len(sfreqs) > 1:
+        raise ValueError(
+            f"Off-tag covariance requires one sampling rate across items; got {sorted(sfreqs)}"
+        )
+    sfreq = float(next(iter(sfreqs)))
+
+    lengths = {int(item.data.shape[1]) for item in loaded_items}
+    if len(lengths) > 1:
+        raise ValueError(
+            f"Off-tag covariance requires equal-length items; got {sorted(lengths)}"
+        )
+
+    info = load_run_info(loaded_items[0].geometry_info_file, ref_names)
+    # Stack each item as one 'condition' -> (n_items, n_channels, n_times).
+    stacked = np.stack([np.asarray(item.data, dtype=float) for item in loaded_items], axis=0)
+    return build_offtag_fft_noise_covariance(
+        X=stacked,
+        info=info,
+        sfreq=sfreq,
+        fmin=config.offtag_fmin,
+        fmax=config.offtag_fmax,
+        exclude_fmin=config.offtag_exclude_fmin,
+        exclude_fmax=config.offtag_exclude_fmax,
+    )
+
+
 def _resolve_covariances(
     loaded_item: _LoadedSensorItem,
     config: SourceProjectionConfig,
     shared_empirical_cov: Optional[mne.Covariance] = None,
+    shared_noise_cov: Optional[mne.Covariance] = None,
 ) -> tuple[mne.Info, mne.Covariance, Optional[mne.Covariance]]:
     """Choose the noise and data covariance objects for one loaded sensor item."""
 
     # Reconstruct Info from the geometry file so MNE sees the exact same channel order
     # as the exported sensor matrix.
     info = load_run_info(loaded_item.geometry_info_file, loaded_item.ch_names)
+
+    if config.noise_cov_kind == "offtag":
+        # The subject-level off-tag covariance is precomputed once; restrict it to the
+        # channels this item actually uses.
+        if shared_noise_cov is None:
+            raise ValueError("Off-tag noise covariance was not precomputed for the subject")
+        item_noise_cov = mne.pick_channels_cov(
+            shared_noise_cov, include=list(loaded_item.ch_names), exclude=[], ordered=True
+        )
+        return info, item_noise_cov, None
 
     if config.estimate_covariance:
         # Empirical covariance can be computed per item or once per subject and reused.
@@ -917,6 +994,7 @@ def project_sensor_item_to_atlas_rois(
     labels: Sequence[mne.Label],
     config: SourceProjectionConfig,
     shared_empirical_cov: Optional[mne.Covariance] = None,
+    shared_noise_cov: Optional[mne.Covariance] = None,
 ) -> RoiProjectionResult:
     """Project one loaded sensor matrix into atlas ROI time series."""
 
@@ -925,6 +1003,7 @@ def project_sensor_item_to_atlas_rois(
         loaded_item=loaded_item,
         config=config,
         shared_empirical_cov=shared_empirical_cov,
+        shared_noise_cov=shared_noise_cov,
     )
 
     # Start by assuming every exported channel can be used, then reduce that set only if
@@ -1098,6 +1177,12 @@ def export_subject_sensor_matrices(
         # shared estimate instead of separate per-item covariances.
         shared_empirical_cov = _build_shared_empirical_covariance(loaded_items)
 
+    shared_noise_cov = None
+    if config.noise_cov_kind == "offtag":
+        # The off-tag noise prior pools spectral coefficients across all items, so it is
+        # always a single subject-level covariance regardless of covariance_scope.
+        shared_noise_cov = _build_shared_offtag_covariance(loaded_items, config)
+
     # Each subject gets its own export directory containing ROI matrices plus one
     # metadata record that describes the full conversion.
     subject_out = os.path.join(out_root, subject_spec.subject)
@@ -1118,6 +1203,7 @@ def export_subject_sensor_matrices(
             labels=labels,
             config=config,
             shared_empirical_cov=shared_empirical_cov,
+            shared_noise_cov=shared_noise_cov,
         )
 
         # Keep output filenames stable and shell-safe even if item names contain spaces
@@ -1199,6 +1285,13 @@ def export_subject_sensor_matrices(
         "estimate_covariance": bool(config.estimate_covariance),
         "covariance_scope": config.covariance_scope,
         "covariance_fallback": config.covariance_fallback,
+        "noise_cov_kind": config.noise_cov_kind,
+        "offtag_band_hz": (
+            [config.offtag_fmin, config.offtag_fmax,
+             config.offtag_exclude_fmin, config.offtag_exclude_fmax]
+            if config.noise_cov_kind == "offtag"
+            else None
+        ),
         "beamformer_reg": float(config.beamformer_reg),
         "beamformer_pick_ori": config.beamformer_pick_ori,
         "beamformer_weight_norm": config.beamformer_weight_norm,

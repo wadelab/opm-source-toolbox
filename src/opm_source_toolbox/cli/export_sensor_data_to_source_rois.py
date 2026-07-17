@@ -261,6 +261,8 @@ def main() -> int:
     ap.add_argument("--estimate-covariance", action="store_true", help="Estimate empirical covariance from the provided sensor data items")
     ap.add_argument("--covariance-scope", choices=("per_item", "per_subject"), default="per_item", help="When estimating covariance, use each item separately or all subject items together")
     ap.add_argument("--covariance-fallback", choices=("identity", "adhoc"), default="identity", help="Fallback covariance used when --estimate-covariance is not enabled")
+    ap.add_argument("--noise-cov-kind", choices=("none", "offtag"), default="none", help="Data-driven noise covariance for the minimum-norm inverse. 'offtag' pools off-tag rFFT bins across items (what dSPM/sLORETA need to localise to signal in a frequency-tagging design)")
+    ap.add_argument("--offtag-band-hz", type=float, nargs=4, metavar=("FMIN", "FMAX", "EXCL_FMIN", "EXCL_FMAX"), default=(15.0, 35.0, 22.0, 27.0), help="Off-tag band edges: keep [FMIN,FMAX] Hz, exclude the tag band [EXCL_FMIN,EXCL_FMAX]")
     ap.add_argument("--snr", type=float, default=3.0)
     ap.add_argument("--loose", type=float, default=0.2)
     ap.add_argument("--depth", type=float, default=0.8)
@@ -288,6 +290,11 @@ def main() -> int:
         estimate_covariance=bool(args.estimate_covariance),
         covariance_scope=args.covariance_scope,
         covariance_fallback=args.covariance_fallback,
+        noise_cov_kind=None if args.noise_cov_kind == "none" else args.noise_cov_kind,
+        offtag_fmin=float(args.offtag_band_hz[0]),
+        offtag_fmax=float(args.offtag_band_hz[1]),
+        offtag_exclude_fmin=float(args.offtag_band_hz[2]),
+        offtag_exclude_fmax=float(args.offtag_band_hz[3]),
         snr=float(args.snr),
         loose=float(args.loose),
         depth=float(args.depth),

@@ -335,6 +335,87 @@ def build_condition_data_covariance(
     )
 
 
+def build_offtag_fft_noise_covariance(
+    X: np.ndarray,
+    info: mne.Info,
+    sfreq: float,
+    fmin: float = 15.0,
+    fmax: float = 35.0,
+    exclude_fmin: float = 22.0,
+    exclude_fmax: float = 27.0,
+    condition_indices: Optional[Sequence[int]] = None,
+    ridge_fraction: float = 1e-6,
+    fallback_kind: str = "adhoc",
+) -> mne.Covariance:
+    """Sensor noise covariance from the off-tag rFFT bins of coherent averages.
+
+    For a frequency-tagging design, the response lives in narrow tag bins while the
+    surrounding spectrum is signal-free. For each selected item (a coherent average,
+    stacked along the first axis) this takes the real and imaginary parts of the rFFT
+    coefficients in ``[fmin, fmax]`` Hz, excluding the tag band
+    ``[exclude_fmin, exclude_fmax]``, and accumulates their (uncentred) second-moment
+    covariance. Feeding this data-driven estimate to ``make_inverse_operator`` gives
+    dSPM/sLORETA their noise normalisation, whereas an identity/ad-hoc covariance leaves
+    dSPM localising to the leadfield's own structure rather than to the signal.
+
+    ``X`` is ``(n_channels, n_times)`` or ``(n_items, n_channels, n_times)``; every item
+    must share the same length so their rFFT bins line up. ``sfreq`` is the sampling rate
+    of those averages (used to map the band edges to bins via ``rfftfreq``).
+    """
+    X = np.asarray(X, dtype=float)
+    if X.ndim == 2:
+        X = X[np.newaxis, :, :]
+    if X.ndim != 3:
+        raise ValueError(
+            "Expected data with shape (n_channels, n_times) or "
+            f"(n_items, n_channels, n_times), got {X.shape}"
+        )
+
+    n_channels = X.shape[1]
+    n_times = X.shape[2]
+    freqs = np.fft.rfftfreq(n_times, d=1.0 / float(sfreq))
+    in_band = (freqs >= float(fmin)) & (freqs <= float(fmax))
+    in_tag = (freqs >= float(exclude_fmin)) & (freqs <= float(exclude_fmax))
+    offtag = in_band & ~in_tag
+    item_idx = _select_condition_indices(X.shape[0], condition_indices)
+
+    samples: List[np.ndarray] = []
+    if offtag.any():
+        for idx in item_idx:
+            item = X[idx]
+            if not np.all(np.isfinite(item)):
+                continue
+            # Non-DC bins are unaffected by the per-channel time mean, so no detrending
+            # is needed before selecting the off-tag coefficients.
+            spectrum = np.fft.rfft(item, axis=1)[:, offtag]
+            samples.append(spectrum.real)
+            samples.append(spectrum.imag)
+
+    if samples:
+        S = np.concatenate(samples, axis=1)
+        if S.shape[1] > n_channels:
+            cov = (S @ S.T) / S.shape[1]
+            if np.all(np.isfinite(cov)):
+                trace = float(np.trace(cov))
+                if trace > 0.0:
+                    cov = cov + np.eye(n_channels) * (trace / n_channels) * ridge_fraction
+                return mne.Covariance(
+                    cov,
+                    list(info["ch_names"]),
+                    list(info["bads"]),
+                    info["projs"],
+                    int(S.shape[1]),
+                )
+
+    if fallback_kind == "adhoc":
+        return mne.make_ad_hoc_cov(info, verbose=False)
+    if fallback_kind == "identity":
+        return build_identity_noise_covariance(info)
+    if fallback_kind == "raise":
+        raise RuntimeError("Failed to compute off-tag FFT noise covariance")
+    raise ValueError(f"Unsupported covariance fallback kind: {fallback_kind}")
+
+
 def setup_subject_source_space(
     subject_dir: str,
     fs_subject: str,
