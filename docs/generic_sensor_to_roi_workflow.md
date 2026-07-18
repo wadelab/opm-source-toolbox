@@ -198,6 +198,33 @@ This keeps the generic source workflow free of hard-coded baseline or trigger lo
 If you later want baseline-specific covariance, that should be added as a higher-level
 option on top of this generic stage.
 
+### Off-tag noise covariance (frequency-tagging designs)
+
+`--noise-cov-kind offtag`
+
+For a frequency-tagging experiment the response sits in narrow tag bins while the
+surrounding spectrum is signal-free, so the data themselves supply a noise estimate:
+
+- each item is treated as one coherent average; the real and imaginary rFFT
+  coefficients inside `[FMIN, FMAX]` Hz, excluding the tag band
+  `[EXCL_FMIN, EXCL_FMAX]`, are pooled into one subject-level covariance
+- band edges come from `--offtag-band-hz FMIN FMAX EXCL_FMIN EXCL_FMAX`
+  (default `15 35 22 27`)
+- the covariance is restricted per item to the channels that survive geometry checks
+
+Use it when the inverse is noise-normalised (`--mne-method dSPM` or `sLORETA`). Those
+methods divide by projected noise, so with an `identity`/`adhoc` covariance the
+normalisation is essentially trivial and the estimate follows the leadfield's own
+structure rather than the signal.
+
+Constraints:
+
+- minimum norm only (`--inverse-kind mne`)
+- items must share channel ordering, sampling rate, and number of samples, so that
+  their rFFT bins line up
+- independent of `--estimate-covariance` / `--covariance-scope`; the off-tag estimate
+  is always pooled per subject
+
 ## Outputs
 
 Outputs are written to:
