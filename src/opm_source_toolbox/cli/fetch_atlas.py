@@ -30,6 +30,14 @@ def main() -> int:
     ap.add_argument("--lh-annot-path", default=None)
     ap.add_argument("--rh-annot-path", default=None)
     ap.add_argument("--force", action="store_true")
+    ap.add_argument(
+        "--no-fetch-surfaces",
+        action="store_true",
+        help=(
+            "Copy annotation files only. By default fsaverage's surfaces are downloaded "
+            "when no copy is found, because labels cannot be loaded without them"
+        ),
+    )
 
     args = ap.parse_args()
     result = fetch_atlas(
@@ -41,6 +49,7 @@ def main() -> int:
         lh_annot_path=args.lh_annot_path,
         rh_annot_path=args.rh_annot_path,
         force=bool(args.force),
+        fetch_surfaces=not args.no_fetch_surfaces,
     )
     print("Atlas import finished.")
     print(f"  name: {result.atlas_name}")
@@ -49,6 +58,11 @@ def main() -> int:
     print(f"  subjects_dir: {result.atlas_subjects_dir}")
     print(f"  label_dir: {result.label_dir}")
     print(f"  source: {result.source}")
+    if args.no_fetch_surfaces:
+        surfaces = "not checked"
+    else:
+        surfaces = result.surfaces_dir or "MISSING: labels cannot be loaded yet"
+    print(f"  surfaces_dir: {surfaces}")
     print("  annotation_paths:")
     for path in result.atlas_paths:
         print(f"    {path}")

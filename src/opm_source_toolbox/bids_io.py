@@ -57,6 +57,35 @@ def _resolve_subjects_dir(bids_root: str, subjects_dir: Optional[str], freesurfe
     return os.path.abspath(os.path.join(bids_root, "derivatives", freesurfer_deriv))
 
 
+def _is_later_split(bids_path) -> bool:
+    """True for split-02 onwards. MNE reads a split recording whole from its first part."""
+    split = bids_path.split
+    return split not in (None, "") and str(split).lstrip("0") != "1"
+
+
+def _bids_bad_channels(bids_path) -> list[str]:
+    """Channels whose status is 'bad' in the recording's ``channels.tsv``.
+
+    BIDS keeps bad-channel marks in ``channels.tsv``, not in the FIF header, so reading
+    the FIF alone would project channels the dataset marks as bad.
+    """
+    channels_tsv = bids_path.copy().update(suffix="channels", extension=".tsv", split=None)
+    path = str(channels_tsv.fpath)
+    if not os.path.exists(path):
+        return []
+
+    import pandas as pd
+
+    table = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
+    if "name" not in table.columns or "status" not in table.columns:
+        return []
+    return [
+        str(name)
+        for name, status in zip(table["name"], table["status"])
+        if str(status).strip().lower() == "bad"
+    ]
+
+
 def _sidecar_trans_path(fif_path: str) -> Optional[str]:
     """Return a ``*_trans.fif`` sitting beside the MEG file, if present."""
     base = fif_path
@@ -190,6 +219,8 @@ def load_subject_specs_from_bids(
 
     specs_by_subject: dict[str, SubjectProjectionSpec] = {}
     for bids_path in paths:
+        if _is_later_split(bids_path):
+            continue
         sub = _strip_prefix(bids_path.subject, "sub-")
         fs_subject = f"sub-{sub}"
         fs_dir = os.path.join(resolved_subjects_dir, fs_subject)
@@ -216,6 +247,7 @@ def load_subject_specs_from_bids(
             "task": bids_path.task,
             "run": bids_path.run,
             "acquisition": bids_path.acquisition,
+            "processing": bids_path.processing,
             "datatype": bids_path.datatype,
         }
         item = SensorMatrixSpec(
@@ -224,6 +256,7 @@ def load_subject_specs_from_bids(
             fif_path=fif_path,
             fif_kind="raw",
             metadata={"bids_entities": entities, "bids_root": bids_root},
+            bad_channels=_bids_bad_channels(bids_path),
         )
 
         spec = specs_by_subject.get(sub)

@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and this project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- **CSV reader scrambled matrices longer than 1,000 samples.** `load_matrix_csv` sorted
+  the `t000`, `t001`, ... columns as text, so `t1000` landed between `t100` and `t101`.
+  Numbered columns are now ordered by their number; other column names keep file order,
+  and the name column is never read as data.
+- **BIDS export with `noise_cov_kind="offtag"` raised** "Off-tag noise covariance was not
+  precomputed". Both exporters now run through one projection loop,
+  `sensor_to_roi.iter_subject_projections`, so their set-up cannot drift apart again.
+- **Provenance recorded the requested conductor, not the one used.** `metadata.json` now
+  records `conductor_kind_used` and `bem_solution` per item and `conductor_kinds_used`
+  per subject, plus a `settings` block holding every projection setting (including
+  `snr`, `lambda2`, `loose`, `depth`) and the toolbox and MNE versions. BIDS sidecars
+  carry the same `SourceProjectionSettings`, and their `Sources` block now also lists the
+  conductor and BEM used, channel counts, dropped and bad channels.
+- **The forward model could use a different FIF from the one recorded.** A same-named,
+  co-registered FIF in `subject_dir` replaced the item's file for the forward model only.
+  It is now resolved once and used for the covariances, the inside-skull check, the
+  alignment-QC images and the metadata as well.
+- **The BIDS reader ignored `channels.tsv`.** Channels marked `bad` there are now left
+  out. `SensorMatrixSpec` gains `bad_channels`, also settable in manifests (item or
+  subject level).
+- **BIDS output names dropped the `proc-` entity**, so recordings differing only in it
+  overwrote each other. Names now keep it; later parts of split recordings (read whole
+  from the first part) are skipped; and an export refuses, before writing anything, to
+  send two recordings to one file.
+- **`opm-source-fetch-atlas` left an atlas that could not be loaded** on a machine
+  without FreeSurfer: it copied annotation files only. `fetch_atlas` now also makes sure
+  the atlas subject has its surfaces, downloading fsaverage's when no copy is found
+  (`--no-fetch-surfaces` / `fetch_surfaces=False` to skip). The lower-level
+  `fetch_schaefer_annotations` and `import_annotation_pair` still copy annotations only.
+
+### Changed
+- An export of a subject with no sensor items now raises instead of writing an empty
+  metadata file.
+
 ## [0.3.0] - 2026-07-18
 
 ### Added

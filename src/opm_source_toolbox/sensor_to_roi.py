@@ -12,16 +12,17 @@ source space, and exports ROI-by-time outputs plus provenance.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 import json
 import os
 import re
-from typing import Any, Optional, Sequence
+from typing import Any, Iterator, Optional, Sequence
 import warnings
 
 import mne
 import numpy as np
 
+from . import __version__
 from .core import (
     DEFAULT_ATLAS_PARC,
     build_empirical_covariance_from_data,
@@ -30,11 +31,13 @@ from .core import (
     build_run_inverse_operator,
     ensure_dir,
     extract_condition_roi_timecourses,
+    find_bem_solution,
     find_meg_sensors_inside_inner_skull,
     json_dump,
     load_atlas_labels,
     load_matrix_csv,
     load_run_info,
+    resolve_geometry_info_file,
     setup_subject_source_space,
     write_matrix_csv,
     write_matrix_npz,
@@ -66,6 +69,9 @@ class SensorMatrixSpec:
     tmin_s: Optional[float] = None
     tmax_s: Optional[float] = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    # Channels to leave out on top of the FIF's own info["bads"], for example those
+    # marked bad in a BIDS channels.tsv.
+    bad_channels: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -147,6 +153,24 @@ class RoiProjectionResult:
     n_used_channels: int
     dropped_sensor_channels: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+    # The conductor model actually used, which can differ from the one requested:
+    # conductor_kind="auto" falls back to a sphere when no BEM solution is found.
+    conductor_kind: Optional[str] = None
+    bem_solution: Optional[str] = None
+
+
+def projection_settings(config: SourceProjectionConfig) -> dict[str, Any]:
+    """Return every setting that shapes the ROI time series, plus software versions.
+
+    Both exporters write this record, so a result can always be traced back to the
+    exact inverse, covariance and conductor settings that produced it.
+    """
+    settings = asdict(config)
+    settings["sphere_origin"] = [float(value) for value in config.sphere_origin]
+    settings["lambda2"] = 1.0 / float(config.snr) ** 2
+    settings["opm_source_toolbox_version"] = __version__
+    settings["mne_version"] = mne.__version__
+    return settings
 
 
 @dataclass
@@ -549,6 +573,11 @@ def load_subject_specs_from_manifest(manifest_path: str) -> list[SubjectProjecti
             "time_start_s",
             default=_first_present(global_defaults, "time_start_s"),
         )
+        default_bad_channels = _first_present(
+            subject_payload,
+            "bad_channels",
+            default=_first_present(global_defaults, "bad_channels"),
+        )
 
         # Different callers may think of these as items, matrices, or runs; here they
         # all normalize to "sensor matrices to project into source space".
@@ -673,6 +702,17 @@ def load_subject_specs_from_manifest(manifest_path: str) -> list[SubjectProjecti
                 "time_start_s",
                 default=default_time_start_s,
             )
+            bad_channels = _first_present(
+                item_payload,
+                "bad_channels",
+                default=default_bad_channels,
+            )
+            if bad_channels is None:
+                bad_channels = []
+            if not isinstance(bad_channels, list):
+                raise ValueError(
+                    f"Item {item_idx} for subject {subject_name} has non-list 'bad_channels'"
+                )
             if matrix_path and sfreq_hz is None:
                 raise ValueError(
                     f"Item {item_idx} for subject {subject_name} uses 'matrix_path' but "
@@ -735,6 +775,7 @@ def load_subject_specs_from_manifest(manifest_path: str) -> list[SubjectProjecti
                     tmin_s=None if tmin_s is None else float(tmin_s),
                     tmax_s=None if tmax_s is None else float(tmax_s),
                     metadata=dict(metadata),
+                    bad_channels=[str(name) for name in bad_channels],
                 )
             )
 
@@ -829,6 +870,16 @@ def _load_sensor_item(spec: SensorMatrixSpec) -> _LoadedSensorItem:
         raise ValueError(
             f"Sensor matrix row count does not match channel count for {spec.name}"
         )
+
+    # Drop channels marked bad outside the data file (FIF files already drop their own
+    # info["bads"] in _meg_picks). One place covers every input kind.
+    if spec.bad_channels:
+        bad = set(spec.bad_channels)
+        keep = [idx for idx, name in enumerate(ch_names) if name not in bad]
+        if not keep:
+            raise ValueError(f"Every channel of {spec.name} is marked bad")
+        ch_names = [ch_names[idx] for idx in keep]
+        data = np.asarray(data)[keep]
     # A single time sample would make covariance-based processing degenerate.
     if data.shape[1] < 2:
         raise ValueError(f"Sensor matrix has too few timepoints for {spec.name}")
@@ -1118,6 +1169,7 @@ def project_sensor_item_to_atlas_rois(
     )
 
     # Package both the ROI matrix and the provenance needed to explain how it was made.
+    conductor_kind = str(inverse_payload["conductor_kind"])
     return RoiProjectionResult(
         item_name=loaded_item.spec.name,
         roi_names=[label.name for label in labels],
@@ -1129,19 +1181,23 @@ def project_sensor_item_to_atlas_rois(
         n_used_channels=len(keep_idxs),
         dropped_sensor_channels=dropped_channels,
         metadata=dict(loaded_item.spec.metadata),
+        conductor_kind=conductor_kind,
+        # Same lookup that build_conductor_model used to pick the BEM.
+        bem_solution=find_bem_solution(subject_dir, fs_subject) if conductor_kind == "bem" else None,
     )
 
 
-def export_subject_sensor_matrices(
+def iter_subject_projections(
     subject_spec: SubjectProjectionSpec,
-    out_root: str,
     config: SourceProjectionConfig,
-    output_format: str = "csv",
-) -> str:
-    """Export ROI time-series matrices and metadata for every item in one subject spec."""
+) -> Iterator[tuple[_LoadedSensorItem, RoiProjectionResult]]:
+    """Project every item of one subject, yielding each loaded item with its ROI result.
+
+    Both exporters (per-subject CSV/NPZ and BIDS derivatives) run through this one loop,
+    so the source space, atlas labels and covariances are always set up the same way.
+    """
 
     config.validate()
-    output_format = _normalize_output_format(output_format)
 
     # Subject anatomy is expected in a standard FreeSurfer-style layout under subject_dir.
     subject_dir = os.path.abspath(subject_spec.subject_dir)
@@ -1152,9 +1208,22 @@ def export_subject_sensor_matrices(
         raise FileNotFoundError(
             f"Missing FreeSurfer anatomy for {subject_spec.subject}: {fs_dir}"
         )
+    if not subject_spec.items:
+        raise ValueError(f"Subject {subject_spec.subject} has no sensor items to project")
 
     # Load every item up front so missing paths fail before source-space setup begins.
-    loaded_items = [_load_sensor_item(spec) for spec in subject_spec.items]
+    # The forward model reads sensor geometry from a same-named FIF in subject_dir when
+    # one exists (a co-registered copy), so resolve that file here, once, and let the
+    # covariances, the inside-skull check and the metadata all use the same file.
+    loaded_items = []
+    for spec in subject_spec.items:
+        loaded = _load_sensor_item(spec)
+        loaded_items.append(
+            replace(
+                loaded,
+                geometry_info_file=resolve_geometry_info_file(subject_dir, loaded.geometry_info_file),
+            )
+        )
 
     # Source space and atlas labels are subject-level resources, so compute them once
     # and reuse them across all matrices for the subject.
@@ -1173,8 +1242,7 @@ def export_subject_sensor_matrices(
 
     shared_empirical_cov = None
     if config.estimate_covariance and config.covariance_scope == "per_subject":
-        # This gives one covariance across all subject items when the caller wants a
-        # shared estimate instead of separate per-item covariances.
+        # One covariance across all subject items, instead of one per item.
         shared_empirical_cov = _build_shared_empirical_covariance(loaded_items)
 
     shared_noise_cov = None
@@ -1183,18 +1251,7 @@ def export_subject_sensor_matrices(
         # always a single subject-level covariance regardless of covariance_scope.
         shared_noise_cov = _build_shared_offtag_covariance(loaded_items, config)
 
-    # Each subject gets its own export directory containing ROI matrices plus one
-    # metadata record that describes the full conversion.
-    subject_out = os.path.join(out_root, subject_spec.subject)
-    ensure_dir(subject_out)
-
-    used_stems: dict[str, int] = {}
-    item_records: list[dict[str, Any]] = []
-    roi_names = [label.name for label in labels]
-
     for loaded_item in loaded_items:
-        # Process one matrix at a time so each output file has a direct provenance link
-        # back to one sensor matrix and its geometry files.
         result = project_sensor_item_to_atlas_rois(
             loaded_item=loaded_item,
             subject_dir=subject_dir,
@@ -1205,6 +1262,34 @@ def export_subject_sensor_matrices(
             shared_empirical_cov=shared_empirical_cov,
             shared_noise_cov=shared_noise_cov,
         )
+        yield loaded_item, result
+
+
+def export_subject_sensor_matrices(
+    subject_spec: SubjectProjectionSpec,
+    out_root: str,
+    config: SourceProjectionConfig,
+    output_format: str = "csv",
+) -> str:
+    """Export ROI time-series matrices and metadata for every item in one subject spec."""
+
+    config.validate()
+    output_format = _normalize_output_format(output_format)
+    subject_dir = os.path.abspath(subject_spec.subject_dir)
+
+    # Each subject gets its own export directory containing ROI matrices plus one
+    # metadata record that describes the full conversion.
+    subject_out = os.path.join(out_root, subject_spec.subject)
+
+    used_stems: dict[str, int] = {}
+    item_records: list[dict[str, Any]] = []
+    roi_names: list[str] = []
+
+    # Process one matrix at a time so each output file has a direct provenance link
+    # back to one sensor matrix and its geometry files.
+    for loaded_item, result in iter_subject_projections(subject_spec, config):
+        ensure_dir(subject_out)
+        roi_names = list(result.roi_names)
 
         # Keep output filenames stable and shell-safe even if item names contain spaces
         # or punctuation.
@@ -1260,6 +1345,9 @@ def export_subject_sensor_matrices(
                 "n_input_channels": int(result.n_input_channels),
                 "n_used_channels": int(result.n_used_channels),
                 "dropped_sensor_channels": list(result.dropped_sensor_channels),
+                "bad_channels": list(loaded_item.spec.bad_channels),
+                "conductor_kind_used": result.conductor_kind,
+                "bem_solution": result.bem_solution,
                 "metadata": dict(result.metadata),
             }
         )
@@ -1296,9 +1384,16 @@ def export_subject_sensor_matrices(
         "beamformer_pick_ori": config.beamformer_pick_ori,
         "beamformer_weight_norm": config.beamformer_weight_norm,
         "beamformer_depth": config.beamformer_depth,
+        # The requested conductor. "auto" can fall back to a sphere, so the model actually
+        # used is recorded separately, here for the subject and per item.
         "conductor_kind": config.conductor_kind,
+        "conductor_kinds_used": sorted(
+            {record["conductor_kind_used"] for record in item_records if record["conductor_kind_used"]}
+        ),
         "sphere_origin_m": [float(value) for value in config.sphere_origin],
         "sphere_head_radius_m": float(config.sphere_head_radius),
+        # Every setting, including snr/lambda2, loose and depth, plus software versions.
+        "settings": projection_settings(config),
         "items": item_records,
     }
     json_dump(os.path.join(subject_out, "metadata.json"), payload)

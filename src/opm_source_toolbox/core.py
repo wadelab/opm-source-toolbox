@@ -56,9 +56,17 @@ def _channel_key(name: str) -> str:
     return name
 
 
+_NUMBERED_TIME_COL_RE = re.compile(r"t\d+")
+
+
 def load_matrix_csv(path: str, name_col: str) -> Tuple[List[str], np.ndarray]:
     df = pd.read_csv(path)
-    time_cols = sorted(col for col in df.columns if col.startswith("t"))
+    time_cols = [col for col in df.columns if col != name_col and str(col).startswith("t")]
+    # write_matrix_csv names columns t000, t001, ... Order them by that number: a text
+    # sort puts t1000 between t100 and t101 and scrambles any matrix longer than 1,000
+    # samples. Columns named any other way keep the order they have in the file.
+    if all(_NUMBERED_TIME_COL_RE.fullmatch(str(col)) for col in time_cols):
+        time_cols.sort(key=lambda col: int(str(col)[1:]))
     names = df[name_col].astype(str).tolist()
     data = df[time_cols].to_numpy(dtype=float)
     return names, data

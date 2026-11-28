@@ -7,7 +7,7 @@ import glob
 import json
 import os
 
-from opm_source_toolbox.core import resolve_trans_path
+from opm_source_toolbox.core import resolve_geometry_info_file, resolve_trans_path
 from opm_source_toolbox.sensor_to_roi import (
     SensorMatrixSpec,
     SourceProjectionConfig,
@@ -33,6 +33,9 @@ def _write_alignment_qc_records(subject_spec, image_size: int, out_dir: str) -> 
         geometry_info_file = item.geometry_info_file or item.source_file or item.fif_path
         if geometry_info_file is None:
             continue
+        # Show the geometry the forward model actually uses (a same-named co-registered
+        # copy in subject_dir wins), not the file the item names.
+        geometry_info_file = resolve_geometry_info_file(subject_spec.subject_dir, str(geometry_info_file))
         key = (str(geometry_info_file), str(item.trans_path))
         if key in seen:
             continue

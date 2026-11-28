@@ -25,13 +25,12 @@ from typing import Any, Optional, Sequence
 import numpy as np
 
 from . import __version__
-from .core import ensure_dir, load_atlas_labels, setup_subject_source_space
+from .core import ensure_dir
 from .sensor_to_roi import (
     SourceProjectionConfig,
     SubjectProjectionSpec,
-    _build_shared_empirical_covariance,
-    _load_sensor_item,
-    project_sensor_item_to_atlas_rois,
+    iter_subject_projections,
+    projection_settings,
 )
 
 BIDS_VERSION = "1.9.0"
@@ -71,17 +70,29 @@ def ensure_dataset_description(
     return path
 
 
-def _entities_from_item(loaded_item) -> dict[str, Optional[str]]:
-    ent = dict(loaded_item.spec.metadata.get("bids_entities") or {})
+def _entities_from_spec(spec) -> dict[str, Optional[str]]:
+    ent = dict(spec.metadata.get("bids_entities") or {})
     # Fall back to a subject label so non-BIDS inputs still produce a usable name.
     if not ent.get("subject"):
-        ent["subject"] = _bids_label(loaded_item.spec.name)
+        ent["subject"] = _bids_label(spec.name)
     return ent
+
+
+# Entities a raw BIDS-MEG filename can carry, in BIDS order. ``split`` is left out on
+# purpose: split files are one recording, read whole from the first part, so the
+# derivative covers the whole recording.
+_STEM_ENTITIES = (
+    ("session", "ses"),
+    ("task", "task"),
+    ("acquisition", "acq"),
+    ("run", "run"),
+    ("processing", "proc"),
+)
 
 
 def _bids_stem(entities: dict[str, Optional[str]], desc: str) -> str:
     parts = [f"sub-{entities['subject']}"]
-    for key, prefix in (("session", "ses"), ("task", "task"), ("acquisition", "acq"), ("run", "run")):
+    for key, prefix in _STEM_ENTITIES:
         val = entities.get(key)
         if val not in (None, ""):
             parts.append(f"{prefix}-{val}")
@@ -99,6 +110,12 @@ def _relative_meg_dir(entities: dict[str, Optional[str]]) -> str:
     return os.path.join(sub, datatype)
 
 
+def timeseries_tsv_path(deriv_root: str, entities: dict[str, Optional[str]], parc: str) -> str:
+    """Return where :func:`write_roi_timeseries` writes the TSV for these entities."""
+    stem = _bids_stem(entities, _bids_label(parc))
+    return os.path.join(deriv_root, _relative_meg_dir(entities), f"{stem}.tsv")
+
+
 def write_roi_timeseries(
     result,
     *,
@@ -108,15 +125,16 @@ def write_roi_timeseries(
     sfreq_hz: Optional[float],
     start_time_s: Optional[float],
     provenance: Optional[dict[str, Any]] = None,
+    settings: Optional[dict[str, Any]] = None,
 ) -> str:
-    """Write one ROI time-series result as a BIDS ``_timeseries`` TSV + JSON sidecar."""
-    desc = _bids_label(parc)
-    stem = _bids_stem(entities, desc)
-    out_dir = os.path.join(deriv_root, _relative_meg_dir(entities))
-    ensure_dir(out_dir)
+    """Write one ROI time-series result as a BIDS ``_timeseries`` TSV + JSON sidecar.
 
-    tsv_path = os.path.join(out_dir, f"{stem}.tsv")
-    json_path = os.path.join(out_dir, f"{stem}.json")
+    ``provenance`` (files and per-recording facts) is written under ``Sources``;
+    ``settings`` (every projection setting) under ``SourceProjectionSettings``.
+    """
+    tsv_path = timeseries_tsv_path(deriv_root, entities, parc)
+    json_path = tsv_path[: -len(".tsv")] + ".json"
+    ensure_dir(os.path.dirname(tsv_path))
 
     # BIDS timeseries: rows = time points, columns = ROIs.
     data = np.asarray(result.data, dtype=float).T  # (n_times, n_rois)
@@ -133,6 +151,8 @@ def write_roi_timeseries(
     }
     if provenance:
         sidecar["Sources"] = provenance
+    if settings:
+        sidecar["SourceProjectionSettings"] = settings
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump({k: v for k, v in sidecar.items() if v is not None}, f, indent=2)
         f.write("\n")
@@ -150,67 +170,56 @@ def export_bids_derivatives(
 ) -> str:
     """Project every recording in ``subject_specs`` and write a BIDS-Derivatives tree.
 
-    Reuses the generic projection (:func:`project_sensor_item_to_atlas_rois`); only the
-    output layout differs from :func:`export_subject_sensor_matrices`.
+    Runs the same projection loop as :func:`export_subject_sensor_matrices`
+    (:func:`iter_subject_projections`); only the output layout differs.
     """
     config.validate()
     deriv_root = os.path.abspath(deriv_root)
+
+    # Two recordings must never map to one output file: the second would silently
+    # overwrite the first. Check every target name before any projection starts.
+    targets: dict[str, str] = {}
+    for subject_spec in subject_specs:
+        for spec in subject_spec.items:
+            path = timeseries_tsv_path(deriv_root, _entities_from_spec(spec), config.atlas_parc)
+            if path in targets:
+                raise ValueError(
+                    f"Recordings {targets[path]!r} and {spec.name!r} would both be written to "
+                    f"{path}; give them distinct BIDS entities or export them separately."
+                )
+            targets[path] = spec.name
+
     ensure_dataset_description(
         deriv_root,
         pipeline_name=pipeline_name,
         pipeline_version=pipeline_version,
         source_bids_root=source_bids_root,
     )
+    settings = projection_settings(config)
 
     for subject_spec in subject_specs:
-        subject_dir = os.path.abspath(subject_spec.subject_dir)
-        fs_dir = os.path.join(subject_dir, subject_spec.fs_subject)
-        if not os.path.isdir(fs_dir):
-            raise FileNotFoundError(
-                f"Missing FreeSurfer anatomy for {subject_spec.subject}: {fs_dir}"
-            )
-
-        loaded_items = [_load_sensor_item(spec) for spec in subject_spec.items]
-        src = setup_subject_source_space(
-            subject_dir=subject_dir,
-            fs_subject=subject_spec.fs_subject,
-            spacing=config.source_spacing,
-        )
-        labels = load_atlas_labels(
-            subject_dir=subject_dir,
-            fs_subject=subject_spec.fs_subject,
-            atlas_parc=config.atlas_parc,
-            atlas_subject=config.atlas_subject,
-            atlas_subjects_dir=config.atlas_subjects_dir,
-        )
-
-        shared_empirical_cov = None
-        if config.estimate_covariance and config.covariance_scope == "per_subject":
-            shared_empirical_cov = _build_shared_empirical_covariance(loaded_items)
-
-        for loaded_item in loaded_items:
-            result = project_sensor_item_to_atlas_rois(
-                loaded_item=loaded_item,
-                subject_dir=subject_dir,
-                fs_subject=subject_spec.fs_subject,
-                src=src,
-                labels=labels,
-                config=config,
-                shared_empirical_cov=shared_empirical_cov,
-            )
+        for loaded_item, result in iter_subject_projections(subject_spec, config):
             write_roi_timeseries(
                 result,
                 deriv_root=deriv_root,
-                entities=_entities_from_item(loaded_item),
+                entities=_entities_from_spec(loaded_item.spec),
                 parc=config.atlas_parc,
                 sfreq_hz=loaded_item.sfreq_hz,
                 start_time_s=loaded_item.time_start_s,
                 provenance={
                     "SourceFile": os.path.abspath(result.source_file),
+                    "GeometryInfoFile": os.path.abspath(result.geometry_info_file),
                     "Trans": os.path.abspath(result.trans_path),
                     "InverseKind": config.inverse_kind,
                     "LabelMode": config.label_mode,
+                    "ConductorKindUsed": result.conductor_kind,
+                    "BemSolution": result.bem_solution,
+                    "NumInputChannels": int(result.n_input_channels),
+                    "NumUsedChannels": int(result.n_used_channels),
+                    "DroppedSensorChannels": list(result.dropped_sensor_channels),
+                    "BadChannels": list(loaded_item.spec.bad_channels),
                 },
+                settings=settings,
             )
 
     return deriv_root
