@@ -74,7 +74,7 @@ def main() -> int:
     ap.add_argument("--snr", type=float, default=3.0)
     ap.add_argument("--loose", type=float, default=0.2)
     ap.add_argument("--depth", type=float, default=0.8)
-    ap.add_argument("--conductor-kind", choices=("auto", "bem", "sphere"), default="auto")
+    ap.add_argument("--conductor-kind", choices=("auto", "bem", "sphere"), default="bem")
 
     args = ap.parse_args()
 

@@ -791,13 +791,21 @@ def build_run_inverse_operator(
     )
 
     if inverse_kind == "mne":
+        # ``fixed="auto"`` rather than a hardcoded False.
+        #
+        # MNE requires fixed=True when loose == 0, and refuses the combination
+        # loose=0 with fixed=False. Hardcoding False therefore made a fully
+        # orientation-constrained inverse unreachable, which is the
+        # conventional default for signed steady-state coefficients. "auto"
+        # resolves to fixed orientation exactly when loose == 0 and to free
+        # otherwise, so every previously working configuration is unchanged.
         inverse_operator = mne.minimum_norm.make_inverse_operator(
             info,
             fwd,
             noise_cov,
             loose=float(loose),
             depth=float(depth),
-            fixed=False,
+            fixed="auto",
             verbose=False,
         )
         return info, {
@@ -874,12 +882,21 @@ def extract_condition_roi_timecourses(
     evoked = mne.EvokedArray(np.asarray(data, dtype=float), info, tmin=0.0, verbose=False)
 
     if inverse_payload["kind"] == "mne":
+        # A fixed-orientation operator already carries one signed value per
+        # source, and MNE rejects pick_ori="normal" against it. Asking for the
+        # normal component of an operator that has nothing else is redundant
+        # rather than wrong, so it is dropped instead of raising.
+        pick_ori = coerce_mne_pick_ori(mne_pick_ori)
+        if (pick_ori == "normal"
+                and inverse_payload["inverse_operator"]["source_ori"]
+                == FIFF.FIFFV_MNE_FIXED_ORI):
+            pick_ori = None
         stc = mne.minimum_norm.apply_inverse(
             evoked,
             inverse_payload["inverse_operator"],
             lambda2=float(lambda2),
             method=str(mne_method),
-            pick_ori=coerce_mne_pick_ori(mne_pick_ori),
+            pick_ori=pick_ori,
             verbose=False,
         )
     elif inverse_payload["kind"] == "lcmv":
@@ -887,21 +904,35 @@ def extract_condition_roi_timecourses(
     else:
         raise ValueError(f"Unsupported inverse payload kind: {inverse_payload['kind']}")
 
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            "ignore",
-            message="source space does not contain any vertices for .*",
-            category=RuntimeWarning,
-        )
-        roi_timecourses = mne.extract_label_time_course(
+    roi_timecourses = np.asarray(
+        mne.extract_label_time_course(
             stc,
             labels,
             src,
             mode=label_mode,
             allow_empty=True,
             verbose=False,
+        ),
+        dtype=float,
+    )
+
+    # A label holding no source-space vertices yields an all-zero row. That is almost
+    # always a forward-model fault rather than real anatomical absence: a spherical
+    # conductor, for instance, clips every source outside its radius, silently zeroing
+    # posterior cortex. Suppressing MNE's warning here hid exactly that failure, so
+    # count the empty labels and say so.
+    empty = np.flatnonzero(~roi_timecourses.any(axis=1))
+    if empty.size:
+        shown = ", ".join(labels[i].name for i in empty[:5])
+        warnings.warn(
+            f"{empty.size} of {len(labels)} atlas labels contain no source-space "
+            f"vertices and were written as all-zero timeseries ({shown}"
+            f"{', ...' if empty.size > 5 else ''}). Check the conductor model "
+            "and coregistration before using these ROIs.",
+            RuntimeWarning,
+            stacklevel=2,
         )
-    return np.asarray(roi_timecourses, dtype=float)
+    return roi_timecourses
 
 
 def select_names(

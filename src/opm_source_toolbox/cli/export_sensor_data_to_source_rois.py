@@ -270,7 +270,7 @@ def main() -> int:
     ap.add_argument("--beamformer-pick-ori", choices=("normal", "max-power", "none"), default="normal")
     ap.add_argument("--beamformer-weight-norm", choices=("unit-noise-gain-invariant", "unit-noise-gain", "nai", "none"), default="unit-noise-gain-invariant")
     ap.add_argument("--beamformer-depth", type=float, default=None)
-    ap.add_argument("--conductor-kind", choices=("auto", "bem", "sphere"), default="auto", help="Use BEM if present, otherwise fall back to a spherical conductor")
+    ap.add_argument("--conductor-kind", choices=("auto", "bem", "sphere"), default="bem", help="Conductor model. Default 'bem' fails loudly if no *-bem-sol.fif is found; 'auto' silently falls back to a sphere, which clips sources outside its radius and zeroes whole parcels")
     ap.add_argument("--sphere-origin-x", type=float, default=0.0)
     ap.add_argument("--sphere-origin-y", type=float, default=0.0)
     ap.add_argument("--sphere-origin-z", type=float, default=0.0)

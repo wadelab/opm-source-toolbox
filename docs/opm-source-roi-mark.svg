@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="112" height="112" viewBox="0 0 112 112">
+  <title>OPM Source ROI mark</title>
+  <desc>A signal trace and cortical parcels form a stylised brain.</desc>
+  <defs>
+    <clipPath id="cortex-edge">
+      <path transform="translate(112) scale(-1 1)"
+            d="M51 31c0-7-5-12-12-12-6 0-11 4-13 10-7 1-12 7-11 14-5 4-7 11-4 17 1 4 4 7 8 9-1 7 3 13 10 15 2 6 7 9 13 9 5 0 9-4 9-10z"/>
+    </clipPath>
+  </defs>
+  <rect width="112" height="112" rx="22" fill="#103938"/>
+  <g transform="translate(10.08 10.08) scale(.82)">
+    <path d="M51 31c0-7-5-12-12-12-6 0-11 4-13 10-7 1-12 7-11 14-5 4-7 11-4 17 1 4 4 7 8 9-1 7 3 13 10 15 2 6 7 9 13 9 5 0 9-4 9-10z"
+          fill="none" stroke="#BAF2D9" stroke-width="4.5" stroke-linejoin="round"/>
+    <path d="M20 56h4l5-9 6 18 5-9h4"
+          fill="none" stroke="#FFD092" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round"/>
+    <g clip-path="url(#cortex-edge)">
+      <path d="M60 18h44v76H60z" fill="#61C9A6"/>
+      <path d="M60 18h44v26c-9 0-15 1-21 6-6 5-13 6-23 2z" fill="#BAF2D9"/>
+      <path d="M60 52c7 3 13 4 18 1 5 8 13 11 26 11v23c-11 0-20-4-24-8-5-5-11-7-20-5z" fill="#94E5C4"/>
+      <path d="M60 52c10 4 17 3 23-2 6-5 12-6 21-6M78 53c5 8 13 11 26 11M60 74c9-2 15 0 20 5 4 4 13 8 24 8"
+            fill="none" stroke="#103938" stroke-width="3.5" stroke-linejoin="round"/>
+    </g>
+  </g>
+</svg>

@@ -76,6 +76,7 @@ include = [
     "README.md",
     "pyproject.toml",
     "docs/**/*.md",
+    "docs/opm-source-roi-*.svg",
     "src/opm_source_toolbox/**/*.py",
     "src/opm_source_toolbox/schaefer/*.annot",
     "tests/test_opm_source_toolbox.py",

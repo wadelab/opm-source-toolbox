@@ -1,8 +1,4 @@
-# OPM Source ROI
-
-<p align="center">
-  <img src="docs/OPM-MEG%20toolbox%20logo%20and%20visualization.png" alt="OPM-MEG toolbox logo and visualization" width="760">
-</p>
+# ![OPM Source ROI](docs/opm-source-roi-logo.svg)
 
 This toolbox is for turning subject-specific OPM-MEG recordings in signal/sensor space
 into ROI timecourses in a common anatomical reference space.
